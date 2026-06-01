@@ -8,79 +8,39 @@ function formatPrice(v) {
     return Number(v).toLocaleString("vi-VN") + "₫"
 }
 
+const PAYMENT_METHODS = [
+    { id: "CASH", label: "Tiền mặt", description: "Thanh toán khi nhận bánh" },
+    { id: "VNPAY", label: "VNPay", description: "Thanh toán qua ví/QR VNPay" },
+    { id: "STRIPE", label: "Thẻ Quốc Tế", description: "Visa / Mastercard / Amex" },
+    { id: "SEPAY", label: "Chuyển khoản QR", description: "Quét mã QR để thanh toán" },
+]
+
+function getPaymentMethodLabel(method) {
+    return PAYMENT_METHODS.find((item) => item.id === method)?.label || method
+}
+
+function isOnlinePayment(method) {
+    return method && method.toUpperCase() !== "CASH"
+}
+
 export default function CheckoutPage() {
     const navigate = useNavigate()
     const [items, setItems] = useState([])
     const [paymentMethod, setPaymentMethod] = useState("CASH")
     const [loading, setLoading] = useState(false)
-    const [bankAccountName, setBankAccountName] = useState("")
-    const [bankAccountNumber, setBankAccountNumber] = useState("")
-    const [bankName, setBankName] = useState("")
-    const [bankAccounts, setBankAccounts] = useState([])
-    const [selectedBankAccountId, setSelectedBankAccountId] = useState("")
-    const [savingBank, setSavingBank] = useState(false)
-
-    // Auto-pick default bank when list loaded
-    useEffect(() => {
-        if (bankAccounts && bankAccounts.length > 0 && !selectedBankAccountId) {
-            const def = bankAccounts.find((b) => b.isDefault) || bankAccounts[0]
-            if (def) {
-                setSelectedBankAccountId(String(def.id))
-                setBankAccountName(def.accountHolderName || "")
-                setBankAccountNumber(def.accountNumber || "")
-                setBankName(def.bankName || "")
-            }
-        }
-    }, [bankAccounts, selectedBankAccountId])
-
-    // Khi chọn lại VNPay, nếu đã có tài khoản thì tự đổ vào
-    useEffect(() => {
-        if (paymentMethod === 'VNPAY') {
-            // Nếu chưa có danh sách tài khoản (chưa load) thì fetch ngay — chỉ khi có token
-            const token = localStorage.getItem("access_token")
-            if (token && (!Array.isArray(bankAccounts) || bankAccounts.length === 0) && typeof orderApi.listBankAccounts === 'function') {
-                orderApi.listBankAccounts().then(res => {
-                    const raw = res.data?.data ?? res.data ?? []
-                    const list = Array.isArray(raw) ? raw : []
-                    setBankAccounts(list)
-                    const def = list.find((b) => b.isDefault) || list[0]
-                    if (def) {
-                        setSelectedBankAccountId(String(def.id))
-                        setBankAccountName(def.accountHolderName || "")
-                        setBankAccountNumber(def.accountNumber || "")
-                        setBankName(def.bankName || "")
-                    }
-                }).catch(() => { /* ignore */ })
-            }
-        }
-        if (paymentMethod === 'VNPAY' && Array.isArray(bankAccounts) && bankAccounts.length > 0) {
-            const current = bankAccounts.find((b) => String(b.id) === String(selectedBankAccountId));
-            if (current) {
-                setBankAccountName(current.accountHolderName || "");
-                setBankAccountNumber(current.accountNumber || "");
-                setBankName(current.bankName || "");
-            } else {
-                const def = bankAccounts.find((b) => b.isDefault) || bankAccounts[0];
-                if (def) {
-                    setSelectedBankAccountId(String(def.id));
-                    setBankAccountName(def.accountHolderName || "");
-                    setBankAccountNumber(def.accountNumber || "");
-                    setBankName(def.bankName || "");
-                }
-            }
-        }
-        if (paymentMethod !== 'VNPAY') {
-            // không bắt buộc nhưng giữ nguyên giá trị để user quay lại VNPay vẫn còn
-        }
-    }, [paymentMethod, bankAccounts, selectedBankAccountId])
     const [user, setUser] = useState(null)
     const [showConfirmModal, setShowConfirmModal] = useState(false)
     const [confirmLoading, setConfirmLoading] = useState(false)
-    const [addressDraft, setAddressDraft] = useState("")
-    const [editingAddress, setEditingAddress] = useState(false)
-    const [savingAddress, setSavingAddress] = useState(false)
-    const [bankInfoRequired, setBankInfoRequired] = useState(false)
-    const [showBankList, setShowBankList] = useState(false)
+    const [recipientName, setRecipientName] = useState("")
+    const [recipientPhone, setRecipientPhone] = useState("")
+    const [orderNote, setOrderNote] = useState("")
+    const [deliveryAddress, setDeliveryAddress] = useState("")
+    const [refundBankEnabled, setRefundBankEnabled] = useState(false)
+    const [bankAccountName, setBankAccountName] = useState("")
+    const [bankAccountNumber, setBankAccountNumber] = useState("")
+    const [bankName, setBankName] = useState("")
+    const [paymentPreview, setPaymentPreview] = useState(null)
+    const [showPaymentModal, setShowPaymentModal] = useState(false)
 
     useEffect(() => {
         try {
@@ -90,152 +50,161 @@ export default function CheckoutPage() {
         } catch (e) {
             setItems([])
         }
-        // try fetch current user (to get default address)
+
         const token = localStorage.getItem("access_token")
         if (token) {
             authApi.getInformation()
-                .then(res => {
+                .then((res) => {
                     const u = res.data?.data || null
                     setUser(u)
-                    setAddressDraft(u?.address || "")
+                    setRecipientName(u?.fullName || u?.name || "")
+                    setRecipientPhone(u?.phone || u?.phoneNumber || "")
+                    setDeliveryAddress(u?.address || u?.deliveryAddress || "")
                 })
-                .catch(err => console.warn('Failed to fetch user info for checkout', err))
-            // fetch saved bank accounts
-            orderApi.listBankAccounts?.().then(res => {
-                const raw = res.data?.data ?? res.data ?? []
-                const list = Array.isArray(raw) ? raw : []
-                setBankAccounts(list)
-                const defaultAcc = list.find((b) => b.isDefault) || list[0]
-                if (defaultAcc) {
-                    setSelectedBankAccountId(String(defaultAcc.id))
-                    setBankAccountName(defaultAcc.accountHolderName || "")
-                    setBankAccountNumber(defaultAcc.accountNumber || "")
-                    setBankName(defaultAcc.bankName || "")
-                }
-            }).catch((err) => { console.warn('Failed to fetch saved bank accounts', err) })
+                .catch((err) => console.warn("Failed to fetch user info for checkout", err))
         }
     }, [])
 
-    const total = useMemo(() => items.reduce((s, it) => s + (Number(it.qty || 0) * Number(it.price || 0)), 0), [items])
+    const total = useMemo(() => items.reduce((sum, item) => sum + Number(item.qty || 0) * Number(item.price || 0), 0), [items])
 
-    // open confirmation modal (require login)
-    const handlePay = () => {
+    const addressLabel = deliveryAddress?.trim() ? deliveryAddress : "Nhập địa chỉ nhận bánh"
+
+    const openPaymentUrl = (paymentUrl) => {
+        if (!paymentUrl) return
+        window.location.href = paymentUrl
+    }
+
+    const handleSubmitOrder = async () => {
         const token = localStorage.getItem("access_token")
         if (!token) {
             window.location.href = "/login"
             return
         }
-        // require a shipping address before allowing checkout
-        if (!user?.address) {
-            // open the address editor so user can enter address
-            setEditingAddress(true)
-            alert('Vui lòng nhập địa chỉ giao hàng trước khi thanh toán')
-            return
-        }
-        // If VNPay selected, require bank refund account info (auto-filled when available)
-        if (paymentMethod === 'VNPAY') {
-            // if any of the bank fields empty, prompt user to fill
-            if (!bankAccountName?.trim() || !bankAccountNumber?.trim() || !bankName?.trim()) {
-                setBankInfoRequired(true)
-                // scroll VNPay section into view if present
-                try {
-                    const el = document.getElementById('vnpay-section')
-                    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                } catch (e) { /* ignore */ }
-                alert('Vui lòng nhập hoặc chọn tài khoản nhận hoàn tiền trước khi thanh toán bằng VNPay')
-                return
-            }
-        }
-        setShowConfirmModal(true)
-    }
 
-    const confirmOrder = async () => {
-        setConfirmLoading(true)
-        if (!user?.address) {
-            // double-check address before sending to server
-            alert('Vui lòng nhập địa chỉ giao hàng trước khi xác nhận đơn')
-            setConfirmLoading(false)
+        if (!recipientName.trim() || !recipientPhone.trim()) {
+            alert("Vui lòng nhập tên người nhận và số điện thoại")
             return
         }
+
+        const payload = {
+            userId: user?.id,
+            items: items.map((it) => ({
+                productId: String(it.id),
+                productName: String(it.name),
+                productPrice: Number(it.price || 0),
+                quantity: Number(it.qty || 1),
+            })),
+            totalAmount: total,
+            paymentMethod,
+            note: orderNote.trim() || undefined,
+            shippingAddress: {
+                recipientName: recipientName.trim(),
+                recipientPhone: recipientPhone.trim(),
+                address: deliveryAddress.trim() || null,
+            },
+        }
+
+        if (refundBankEnabled) {
+            payload.bankAccountName = bankAccountName.trim() || undefined
+            payload.bankAccountNumber = bankAccountNumber.trim() || undefined
+            payload.bankName = bankName.trim() || undefined
+        }
+
+        if (loading) return
+        
+        setLoading(true)
         try {
-            let res
-            if (paymentMethod === 'VNPAY') {
-                // Cho phép bỏ trống, nếu có sẽ gửi kèm
-                res = await orderApi.createVnPayTransaction(
-                    items,
-                    user?.address,
-                    bankAccountName?.trim() || undefined,
-                    bankAccountNumber?.trim() || undefined,
-                    selectedBankAccountId || undefined,
-                    bankName?.trim() || undefined
-                )
-                const payUrl = res?.data?.paymentUrl || res?.data?.paymentUrl
-                if (payUrl) {
-                    window.location.href = payUrl
-                    return
-                }
-            } else {
-                res = await orderApi.checkout(items, paymentMethod)
+            const res = await orderApi.create(payload)
+            const orderId = res.data?.data?.orderId || res.data?.data?.id || res.data?.orderId || res.data?.id
+
+            if (!orderId) {
+                throw new Error("Missing orderId in create order response")
             }
-            // clear cart locally for non-VNPay flows
+
             localStorage.setItem("cart", JSON.stringify([]))
             window.dispatchEvent(new CustomEvent("cart_update"))
-            // alert("Đặt hàng thành công. Mã đơn hàng: " + (res.data?.id || "(không có)"))
-            setShowConfirmModal(false)
-            navigate("/orders")
-            return
+
+            if (paymentMethod === "CASH") {
+                navigate("/orders/" + orderId, { replace: true })
+                return
+            }
+
+            const paymentPayload = {
+                orderId,
+                method: paymentMethod
+            }
+
+            const paymentRes = await orderApi.createPaymentSession(paymentPayload)
+            const paymentUrl = paymentRes.data?.data?.paymentUrl || paymentRes.data?.paymentUrl
+            const qrPayload = paymentRes.data?.data?.qrPayload || paymentRes.data?.qrPayload
+            const qrCode = paymentRes.data?.data?.qrCode || paymentRes.data?.qrCode || qrPayload?.qrImageUrl || (paymentMethod === 'SEPAY' ? paymentUrl : null)
+            const paymentCode = paymentRes.data?.data?.paymentCode || paymentRes.data?.paymentCode
+
+            setPaymentPreview({ orderId, paymentMethod, paymentUrl, qrCode, paymentCode })
+
+            if (paymentMethod === 'SEPAY') {
+                setShowPaymentModal(true)
+                return
+            }
+
+            if (paymentUrl) {
+                openPaymentUrl(paymentUrl)
+                return
+            }
+
+            if (qrCode) {
+                setShowPaymentModal(true)
+                return
+            }
+
+            navigate("/orders/" + orderId, { replace: true })
         } catch (e) {
-            console.warn('orderApi.checkout failed, falling back to local storage', e)
-            const isNotFound = !e.response || e.response.status === 404
-            if (!isNotFound) {
-                console.error(e)
-                // alert("Thanh toán thất bại")
-                setShowConfirmModal(false)
-                return
+            console.error("Create order failed:", e)
+            const backendMsg = e.response?.data?.message;
+            if (backendMsg) {
+                alert("Thanh toán thất bại: " + (Array.isArray(backendMsg) ? backendMsg.join(', ') : backendMsg));
+            } else {
+                alert("Thanh toán thất bại, vui lòng thử lại sau.");
             }
-
-            // create a local order record
-            const localOrdersJson = localStorage.getItem('local_orders') || '[]'
-            const localOrders = JSON.parse(localOrdersJson)
-            const id = 'local-' + Date.now()
-            const total = items.reduce((s, it) => s + (Number(it.qty || 0) * Number(it.price || 0)), 0)
-            const order = {
-                id,
-                items,
-                total,
-                paymentMethod,
-                createdAt: new Date().toISOString(),
-                local: true
-            }
-            localOrders.unshift(order)
-            localStorage.setItem('local_orders', JSON.stringify(localOrders))
-            // clear cart locally
-            localStorage.setItem("cart", JSON.stringify([]))
-            window.dispatchEvent(new CustomEvent("cart_update"))
-            // alert("Mặc định lưu đơn hàng cục bộ (offline). Mã: " + id)
-            setShowConfirmModal(false)
-            navigate('/orders')
-            return
         } finally {
+            setLoading(false)
             setConfirmLoading(false)
+            setShowConfirmModal(false)
         }
     }
 
-    const handleSaveAddress = async () => {
-        try {
-            setSavingAddress(true)
-            const res = await authApi.updateInformation({ address: addressDraft })
-            const updated = res.data?.data || null
-            setUser(updated)
-            setEditingAddress(false)
-            alert('Lưu địa chỉ thành công')
-        } catch (err) {
-            console.error('Failed to save address', err)
-            alert('Lưu địa chỉ thất bại')
-        } finally {
-            setSavingAddress(false)
+    const closePaymentModal = () => {
+        setShowPaymentModal(false)
+        if (paymentPreview?.orderId) {
+            navigate(`/orders/${paymentPreview.orderId}`, { replace: true })
         }
     }
+
+    const goToPaymentUrl = () => {
+        if (paymentPreview?.paymentUrl) {
+            openPaymentUrl(paymentPreview.paymentUrl)
+        }
+    }
+
+    useEffect(() => {
+        let intervalId;
+        if (showPaymentModal && paymentPreview?.orderId && paymentPreview?.paymentMethod === 'SEPAY') {
+            intervalId = setInterval(async () => {
+                try {
+                    const res = await orderApi.get(paymentPreview.orderId);
+                    if (res.data?.data?.status === 'PAID') {
+                        clearInterval(intervalId);
+                        navigate(`/orders/${paymentPreview.orderId}`, { replace: true });
+                    }
+                } catch (e) {
+                    console.error("Polling order status failed:", e);
+                }
+            }, 3000);
+        }
+        return () => {
+            if (intervalId) clearInterval(intervalId);
+        };
+    }, [showPaymentModal, paymentPreview, navigate]);
 
     if (!items || items.length === 0) {
         return (
@@ -243,7 +212,7 @@ export default function CheckoutPage() {
                 <div className="mx-auto max-w-4xl px-6 text-center">
                     <h2 className="mb-4 text-3xl font-extrabold text-amber-800">Thanh toán</h2>
                     <p className="mb-6 text-stone-600">Không có sản phẩm trong giỏ hàng.</p>
-                    <button onClick={() => navigate('/')} className="inline-flex items-center gap-2 rounded-full bg-amber-800 px-6 py-3 text-white shadow-lg hover:shadow-xl transition">Tiếp tục mua sắm</button>
+                    <button onClick={() => navigate("/")} className="inline-flex items-center gap-2 rounded-full bg-amber-800 px-6 py-3 text-white shadow-lg transition hover:shadow-xl">Tiếp tục mua sắm</button>
                 </div>
             </main>
         )
@@ -251,303 +220,284 @@ export default function CheckoutPage() {
 
     return (
         <>
-            <main className="min-h-screen bg-gradient-to-b from-[#FFF7ED] to-[#FFFBF0] py-12">
-                <div className="mx-auto max-w-5xl px-6">
-                    <h2 className="mb-6 text-3xl font-extrabold text-amber-800">Thanh toán</h2>
-
-                    <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-                        <div className="md:col-span-2 space-y-4">
-                            {items.map((it, idx) => (
-                                <div key={idx} className="flex items-center gap-4 rounded-lg bg-white p-4 shadow-sm">
-                                    <img src={it.image} alt={it.name} className="h-20 w-20 rounded-md object-cover" />
-                                    <div className="flex-1">
-                                        <div className="flex items-center justify-between">
-                                            <div>
-                                                <div className="font-semibold text-stone-800">{it.name}</div>
-                                                {it.size && <div className="text-xs text-stone-500">Kích thước: {it.size}</div>}
-                                                <div className="text-xs text-stone-500">Số lượng: {it.qty || 1}</div>
-                                            </div>
-                                            <div className="text-sm text-stone-500">
-                                                <div>Đơn giá: {formatPrice(it.price)}</div>
-                                                <div className="mt-1 font-bold text-amber-700">Tiền: {formatPrice((Number(it.price) || 0) * (Number(it.qty) || 0))}</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
+            <main className="min-h-screen bg-gradient-to-b from-[#FFF7ED] to-[#FFFBF0] py-10">
+                <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                    <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-amber-600">Checkout</p>
+                            <h2 className="text-3xl font-extrabold text-amber-900">Xác nhận đơn hàng</h2>
+                            <p className="mt-2 text-sm text-stone-600">Điền thông tin nhận bánh và chọn phương thức thanh toán phù hợp.</p>
                         </div>
+                        <div className="rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-amber-100">
+                            <div className="text-xs uppercase tracking-wide text-stone-500">Tổng thanh toán</div>
+                            <div className="text-2xl font-black text-amber-800">{formatPrice(total)}</div>
+                        </div>
+                    </div>
 
-                        <aside className="rounded-lg bg-white p-6 shadow-sm">
-                            <div className="mb-4">
-                                <div className="text-sm text-stone-600">Tổng cộng</div>
-                                <div className="text-2xl font-bold text-amber-800">{formatPrice(total)}</div>
+                    <div className="grid gap-6 lg:grid-cols-2">
+                        <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-stone-100">
+                            <div className="mb-5">
+                                <h3 className="text-xl font-bold text-stone-900">Thông tin nhận bánh</h3>
+                                <p className="mt-1 text-sm text-stone-500">Nhập thông tin người nhận và ghi chú đơn hàng nếu cần.</p>
                             </div>
 
-                            <div className="mb-4">
-                                <div className="text-sm font-semibold mb-2">Địa chỉ giao hàng</div>
-                                {!editingAddress ? (
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="text-sm text-stone-700">{user?.address || 'Chưa có địa chỉ'}</div>
-                                        <div>
-                                            <button onClick={() => setEditingAddress(true)} className="rounded-full bg-amber-50 px-3 py-1 text-sm text-amber-700">Chỉnh sửa</button>
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="mb-2 block text-sm font-medium text-stone-700">Tên người nhận</label>
+                                    <input
+                                        type="text"
+                                        value={recipientName}
+                                        onChange={(e) => setRecipientName(e.target.value)}
+                                        placeholder="Ví dụ: Nguyễn Văn A"
+                                        className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:bg-white focus:ring-2 focus:ring-amber-100"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="mb-2 block text-sm font-medium text-stone-700">Số điện thoại</label>
+                                    <input
+                                        type="tel"
+                                        value={recipientPhone}
+                                        onChange={(e) => setRecipientPhone(e.target.value)}
+                                        placeholder="Ví dụ: 0912345678"
+                                        className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:bg-white focus:ring-2 focus:ring-amber-100"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="mb-2 block text-sm font-medium text-stone-700">Địa chỉ nhận bánh</label>
+                                    <input
+                                        type="text"
+                                        value={deliveryAddress}
+                                        onChange={(e) => setDeliveryAddress(e.target.value)}
+                                        placeholder="Nhập địa chỉ nhận bánh"
+                                        className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:bg-white focus:ring-2 focus:ring-amber-100"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="mb-2 block text-sm font-medium text-stone-700">Ghi chú đơn hàng</label>
+                                    <textarea
+                                        rows={4}
+                                        value={orderNote}
+                                        onChange={(e) => setOrderNote(e.target.value)}
+                                        placeholder="Ví dụ: Ít đường, không nến, giao giờ hành chính..."
+                                        className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:bg-white focus:ring-2 focus:ring-amber-100"
+                                    />
+                                </div>
+                            </div>
+                        </section>
+
+                        <section className="space-y-6 rounded-3xl bg-white p-6 shadow-sm ring-1 ring-stone-100">
+                            <div>
+                                <h3 className="text-xl font-bold text-stone-900">Tóm tắt đơn hàng</h3>
+                                <p className="mt-1 text-sm text-stone-500">Kiểm tra lại sản phẩm, số lượng và tổng tiền trước khi thanh toán.</p>
+                            </div>
+
+                            <div className="space-y-3 max-h-[360px] overflow-auto pr-1">
+                                {items.map((it, idx) => (
+                                    <div key={idx} className="flex items-center gap-3 rounded-2xl border border-stone-100 bg-stone-50 p-3">
+                                        <img src={it.image} alt={it.name} className="h-16 w-16 rounded-2xl object-cover" />
+                                        <div className="min-w-0 flex-1">
+                                            <div className="truncate font-semibold text-stone-900">{it.name}</div>
+                                            <div className="mt-1 text-xs text-stone-500">Số lượng: {it.qty || 1}</div>
+                                            {it.size && <div className="text-xs text-stone-500">Kích thước: {it.size}</div>}
+                                        </div>
+                                        <div className="text-right">
+                                            <div className="text-sm font-bold text-amber-800">{formatPrice(Number(it.price || 0) * Number(it.qty || 1))}</div>
+                                            <div className="text-xs text-stone-500">{formatPrice(it.price)}</div>
                                         </div>
                                     </div>
-                                ) : (
-                                    <div className="space-y-2">
-                                        <textarea rows={3} value={addressDraft} onChange={(e) => setAddressDraft(e.target.value)} className="w-full rounded-md border border-stone-200 p-2 text-sm" />
-                                        <div className="flex gap-2">
-                                            <button onClick={handleSaveAddress} disabled={savingAddress} className="rounded-full bg-amber-800 px-4 py-2 text-white">{savingAddress ? 'Đang lưu...' : 'Lưu'}</button>
-                                            <button onClick={() => { setEditingAddress(false); setAddressDraft(user?.address || ''); }} className="rounded-full border border-stone-200 px-4 py-2">Huỷ</button>
+                                ))}
+                            </div>
+
+                            <div className="rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-100">
+                                <div className="flex items-center justify-between text-sm text-stone-600">
+                                    <span>Tạm tính</span>
+                                    <span>{formatPrice(total)}</span>
+                                </div>
+                                <div className="mt-2 flex items-center justify-between text-lg font-black text-amber-900">
+                                    <span>Tổng cộng</span>
+                                    <span>{formatPrice(total)}</span>
+                                </div>
+                            </div>
+
+                            <div>
+                                <h4 className="text-sm font-semibold text-stone-900">Phương thức thanh toán</h4>
+                                <div className="mt-3 grid gap-3">
+                                    {PAYMENT_METHODS.map((method) => (
+                                        <label key={method.id} className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${paymentMethod === method.id ? "border-amber-400 bg-amber-50 ring-1 ring-amber-100" : "border-stone-200 bg-white hover:border-amber-200"}`}>
+                                            <input
+                                                type="radio"
+                                                name="payment"
+                                                checked={paymentMethod === method.id}
+                                                onChange={() => setPaymentMethod(method.id)}
+                                                className="mt-1 h-4 w-4 border-stone-300 text-amber-600 focus:ring-amber-500"
+                                            />
+                                            <div className="flex-1">
+                                                <div className="font-semibold text-stone-900">{method.label}</div>
+                                                <div className="text-sm text-stone-500">{method.description}</div>
+                                            </div>
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
+                                <label className="flex cursor-pointer items-start gap-3">
+                                    <input
+                                        type="checkbox"
+                                        checked={refundBankEnabled}
+                                        onChange={(e) => setRefundBankEnabled(e.target.checked)}
+                                        className="mt-1 h-4 w-4 rounded border-stone-300 text-amber-600 focus:ring-amber-500"
+                                    />
+                                    <span className="text-sm text-stone-700">Tôi muốn nhập tài khoản ngân hàng để nhận hoàn tiền tự động nếu xảy ra sự cố hủy đơn</span>
+                                </label>
+
+                                {refundBankEnabled && (
+                                    <div className="mt-4 grid gap-3">
+                                        <div>
+                                            <label className="mb-2 block text-sm font-medium text-stone-700">Tên chủ tài khoản</label>
+                                            <input type="text" value={bankAccountName} onChange={(e) => setBankAccountName(e.target.value)} className="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-100" placeholder="Nguyễn Văn A" />
+                                        </div>
+                                        <div>
+                                            <label className="mb-2 block text-sm font-medium text-stone-700">Số tài khoản</label>
+                                            <input type="text" value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} className="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-100" placeholder="0123456789" />
+                                        </div>
+                                        <div>
+                                            <label className="mb-2 block text-sm font-medium text-stone-700">Ngân hàng nhận</label>
+                                            <input type="text" value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-100" placeholder="Vietcombank" />
                                         </div>
                                     </div>
                                 )}
-
-                                <div className="mt-4">
-                                    <div className="text-sm font-semibold mb-2">Phương thức thanh toán</div>
-                                    <label className="flex items-center gap-3">
-                                        <input type="radio" name="payment" checked={paymentMethod === 'CASH'} onChange={() => setPaymentMethod('CASH')} />
-                                        <span className="ml-1">Tiền mặt</span>
-                                    </label>
-                                    <label className="mt-2 flex items-center gap-3">
-                                        <input type="radio" name="payment" checked={paymentMethod === 'VNPAY'} onChange={() => setPaymentMethod('VNPAY')} />
-                                        <span className="ml-1">VNPay</span>
-                                    </label>
-                                    {paymentMethod === 'VNPAY' && (
-                                        <div id="vnpay-section" className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
-                                            <p className="text-sm text-amber-800 font-semibold">Tài khoản nhận hoàn tiền</p>
-                                            <div className="mb-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={async () => {
-                                                        const token = localStorage.getItem('access_token')
-                                                        if (!token) {
-                                                            alert('Vui lòng đăng nhập để chọn tài khoản đã lưu')
-                                                            return
-                                                        }
-                                                        // fetch if not loaded
-                                                        if ((!Array.isArray(bankAccounts) || bankAccounts.length === 0) && typeof orderApi.listBankAccounts === 'function') {
-                                                            try {
-                                                                const res = await orderApi.listBankAccounts()
-                                                                const raw = res.data?.data ?? res.data ?? []
-                                                                const list = Array.isArray(raw) ? raw : []
-                                                                setBankAccounts(list)
-                                                            } catch (err) {
-                                                                console.warn('Failed to fetch bank accounts on choose', err)
-                                                            }
-                                                        }
-                                                        setShowBankList((s) => !s)
-                                                    }}
-                                                    className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-sm text-amber-800 hover:bg-amber-100"
-                                                >
-                                                    Chọn tài khoản có sẵn
-                                                </button>
-                                            </div>
-                                            {Array.isArray(bankAccounts) && bankAccounts.length > 0 && (
-                                                <select
-                                                    className="w-full rounded-md border border-stone-200 p-2 text-sm"
-                                                    value={selectedBankAccountId}
-                                                    onChange={(e) => {
-                                                        const id = e.target.value
-                                                        setSelectedBankAccountId(id)
-                                                        const found = (Array.isArray(bankAccounts) ? bankAccounts : []).find((b) => String(b.id) === String(id))
-                                                        if (found) {
-                                                            setBankAccountName(found.accountHolderName || "")
-                                                            setBankAccountNumber(found.accountNumber || "")
-                                                            setBankName(found.bankName || "")
-                                                        }
-                                                    }}
-                                                >
-                                                    <option value="">-- Chọn tài khoản đã lưu --</option>
-                                                    {(Array.isArray(bankAccounts) ? bankAccounts : []).map((b) => (
-                                                        <option key={b.id} value={b.id}>
-                                                            {b.accountHolderName} - {b.accountNumber} ({b.bankName})
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            )}
-                                            {showBankList && (
-                                                <div className="mt-2 space-y-2 rounded-md border border-stone-100 bg-white p-2">
-                                                    {(!Array.isArray(bankAccounts) || bankAccounts.length === 0) ? (
-                                                        <div className="text-sm text-stone-500">Không có tài khoản đã lưu</div>
-                                                    ) : (
-                                                        bankAccounts.map((b) => (
-                                                            <div key={b.id} className="flex items-center justify-between gap-3 rounded-md p-2 hover:bg-stone-50">
-                                                                <div className="text-sm">
-                                                                    <div className="font-medium text-stone-800">{b.accountHolderName}</div>
-                                                                    <div className="text-xs text-stone-500">{b.accountNumber} — {b.bankName}</div>
-                                                                </div>
-                                                                <div>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setSelectedBankAccountId(String(b.id))
-                                                                            setBankAccountName(b.accountHolderName || "")
-                                                                            setBankAccountNumber(b.accountNumber || "")
-                                                                            setBankName(b.bankName || "")
-                                                                            setShowBankList(false)
-                                                                        }}
-                                                                        className="rounded-full bg-amber-800 px-3 py-1 text-sm text-white"
-                                                                    >
-                                                                        Chọn
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                        ))
-                                                    )}
-                                                </div>
-                                            )}
-                                            <input
-                                                type="text"
-                                                className="w-full rounded-md border border-stone-200 p-2 text-sm"
-                                                placeholder="Tên chủ tài khoản"
-                                                value={bankAccountName}
-                                                onChange={(e) => setBankAccountName(e.target.value)}
-                                            />
-                                            <input
-                                                type="text"
-                                                className="w-full rounded-md border border-stone-200 p-2 text-sm"
-                                                placeholder="Số tài khoản"
-                                                value={bankAccountNumber}
-                                                onChange={(e) => setBankAccountNumber(e.target.value)}
-                                            />
-                                            <input
-                                                type="text"
-                                                className="w-full rounded-md border border-stone-200 p-2 text-sm"
-                                                placeholder="Tên ngân hàng"
-                                                value={bankName}
-                                                onChange={(e) => setBankName(e.target.value)}
-                                            />
-                                            <div className="flex gap-2">
-                                                <button
-                                                    type="button"
-                                                    disabled={savingBank || !bankAccountNumber.trim() || !bankAccountName.trim() || !bankName.trim()}
-                                                    onClick={async () => {
-                                                        try {
-                                                            setSavingBank(true)
-                                                            await orderApi.createBankAccount({
-                                                                bankName: bankName.trim(),
-                                                                accountHolderName: bankAccountName.trim(),
-                                                                accountNumber: bankAccountNumber.trim(),
-                                                                isDefault: true,
-                                                            })
-                                                            const res = await orderApi.listBankAccounts()
-                                                            const rawList = res.data?.data ?? res.data ?? []
-                                                            const list = Array.isArray(rawList) ? rawList : []
-                                                            setBankAccounts(list)
-                                                            const def = list.find((b) => b.isDefault) || list[0]
-                                                            if (def) {
-                                                                setSelectedBankAccountId(String(def.id))
-                                                                setBankAccountName(def.accountHolderName || "")
-                                                                setBankAccountNumber(def.accountNumber || "")
-                                                                setBankName(def.bankName || "")
-                                                            }
-                                                            alert("Đã lưu tài khoản ngân hàng")
-                                                        } catch (err) {
-                                                            console.error(err)
-                                                            alert("Lưu tài khoản thất bại")
-                                                        } finally {
-                                                            setSavingBank(false)
-                                                        }
-                                                    }}
-                                                    className="rounded-full bg-amber-800 px-3 py-1 text-sm text-white disabled:opacity-50"
-                                                >
-                                                    {savingBank ? "Đang lưu..." : "Lưu tài khoản"}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="rounded-full border border-stone-200 px-3 py-1 text-sm"
-                                                    onClick={() => {
-                                                        setSelectedBankAccountId("")
-                                                        setBankAccountName("")
-                                                        setBankAccountNumber("")
-                                                        setBankName("")
-                                                    }}
-                                                >
-                                                    Nhập mới
-                                                </button>
-                                            </div>
-                                            <p className="text-xs text-amber-700">Lưu sẵn để tự động điền cho lần thanh toán sau.</p>
-                                            {bankInfoRequired && (!bankAccountName?.trim() || !bankAccountNumber?.trim() || !bankName?.trim()) && (
-                                                <div className="mt-2 text-sm text-red-600">Vui lòng nhập/chọn tài khoản nhận hoàn tiền để tiếp tục.</div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
                             </div>
 
-                            <div className="space-y-3">
-                                <button onClick={handlePay} disabled={loading || confirmLoading} className="w-full rounded-full bg-amber-800 px-4 py-3 text-white shadow hover:shadow-lg transition">{(loading || confirmLoading) ? 'Đang xử lý...' : 'Thanh toán'}</button>
-                                <button onClick={() => navigate('/cart')} className="w-full rounded-full border border-stone-200 px-4 py-3 text-center">Quay lại giỏ hàng</button>
+                            <div className="space-y-3 pt-2">
+                                <button onClick={() => setShowConfirmModal(true)} disabled={loading} className="w-full rounded-full bg-amber-800 px-4 py-3 font-semibold text-white shadow-sm transition hover:bg-amber-900 disabled:cursor-not-allowed disabled:opacity-60">{loading ? "Đang xử lý..." : "Thanh toán / Đặt hàng"}</button>
+                                <button onClick={() => navigate("/cart")} className="w-full rounded-full border border-stone-200 px-4 py-3 text-center font-medium text-stone-700 transition hover:bg-stone-50">Quay lại giỏ hàng</button>
                             </div>
-                        </aside>
+                        </section>
                     </div>
                 </div>
             </main>
+
             <ConfirmModal
                 open={showConfirmModal}
                 onClose={() => setShowConfirmModal(false)}
-                onConfirm={confirmOrder}
+                onConfirm={handleSubmitOrder}
                 items={items}
                 total={total}
-                address={user?.address}
+                recipientName={recipientName}
+                recipientPhone={recipientPhone}
+                branchPickup={addressLabel}
                 paymentMethod={paymentMethod}
+                refundBankEnabled={refundBankEnabled}
                 bankAccountName={bankAccountName}
                 bankAccountNumber={bankAccountNumber}
                 bankName={bankName}
-                loading={confirmLoading}
+                loading={confirmLoading || loading}
             />
+
+            {showPaymentModal && paymentPreview && (
+                <PaymentModal
+                    open={showPaymentModal}
+                    onClose={closePaymentModal}
+                    onPay={goToPaymentUrl}
+                    paymentPreview={paymentPreview}
+                />
+            )}
         </>
     )
 }
 
-// Confirmation modal
-function ConfirmModal({ open, onClose, onConfirm, items, total, address, paymentMethod, bankAccountName, bankAccountNumber, bankName, loading }) {
+function ConfirmModal({ open, onClose, onConfirm, items, total, recipientName, recipientPhone, branchPickup, paymentMethod, refundBankEnabled, bankAccountName, bankAccountNumber, bankName, loading }) {
     if (!open) return null
+
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-            <div className="absolute inset-0 bg-black/40" onClick={onClose}></div>
-            <div className="relative z-10 w-full max-w-2xl rounded-lg bg-white p-6 shadow-lg">
-                <h3 className="mb-4 text-lg font-bold text-stone-800">Xác nhận đặt hàng</h3>
-                <div className="max-h-60 overflow-auto">
-                    {items.map((it, idx) => (
-                        <div key={idx} className="flex items-center justify-between border-b border-stone-100 py-2">
-                            <div>
-                                <div className="font-medium text-stone-800">{it.name}</div>
-                                <div className="text-xs text-stone-500">Số lượng: {it.qty || 1}</div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+            <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+            <div className="relative z-10 w-full max-w-3xl rounded-3xl bg-white p-6 shadow-2xl">
+                <div className="flex items-start justify-between gap-4 border-b border-stone-100 pb-4">
+                    <div>
+                        <h3 className="text-xl font-bold text-stone-900">Xác nhận đơn hàng</h3>
+                        <p className="mt-1 text-sm text-stone-500">Vui lòng kiểm tra lại thông tin trước khi gửi đơn.</p>
+                    </div>
+                    <button onClick={onClose} className="rounded-full border border-stone-200 px-3 py-1 text-sm text-stone-600 hover:bg-stone-50">Đóng</button>
+                </div>
+
+                <div className="mt-5 grid gap-5 lg:grid-cols-[1.4fr_0.9fr]">
+                    <div className="space-y-3">
+                        {items.map((it, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-3 rounded-2xl bg-stone-50 p-3">
+                                <div>
+                                    <div className="font-semibold text-stone-900">{it.name}</div>
+                                    <div className="text-xs text-stone-500">Số lượng: {it.qty || 1}</div>
+                                </div>
+                                <div className="font-bold text-amber-800">{formatPrice(Number(it.price || 0) * Number(it.qty || 1))}</div>
                             </div>
-                            <div className="text-sm font-semibold text-amber-700">{formatPrice(Number(it.qty || 1) * Number(it.price || 0))}</div>
-                        </div>
-                    ))}
+                        ))}
+                    </div>
+
+                    <div className="space-y-3 rounded-2xl border border-stone-100 bg-stone-50 p-4">
+                        <div className="flex items-center justify-between text-sm"><span className="text-stone-500">Người nhận</span><span className="font-semibold text-stone-900">{recipientName}</span></div>
+                        <div className="flex items-center justify-between text-sm"><span className="text-stone-500">Số điện thoại</span><span className="font-semibold text-stone-900">{recipientPhone}</span></div>
+                        <div className="flex items-center justify-between text-sm"><span className="text-stone-500">Chi nhánh</span><span className="font-semibold text-stone-900 text-right">{branchPickup}</span></div>
+                        <div className="flex items-center justify-between text-sm"><span className="text-stone-500">Thanh toán</span><span className="font-semibold text-stone-900">{getPaymentMethodLabel(paymentMethod)}</span></div>
+                        <div className="flex items-center justify-between border-t border-stone-200 pt-3 text-sm font-bold text-amber-800"><span>Tổng tiền</span><span>{formatPrice(total)}</span></div>
+                        {refundBankEnabled && (
+                            <div className="rounded-2xl bg-white p-3 text-sm text-stone-700 ring-1 ring-stone-200">
+                                <div className="font-semibold text-stone-900">Thông tin hoàn tiền dự phòng</div>
+                                <div className="mt-1">Chủ tài khoản: {bankAccountName || "Chưa nhập"}</div>
+                                <div>Số tài khoản: {bankAccountNumber || "Chưa nhập"}</div>
+                                <div>Ngân hàng: {bankName || "Chưa nhập"}</div>
+                            </div>
+                        )}
+                    </div>
                 </div>
-                <div className="mt-4 space-y-2">
-                    <div className="flex items-center justify-between text-sm text-stone-600">
-                        <div>Tổng tiền</div>
-                        <div className="font-bold text-amber-800">{formatPrice(total)}</div>
-                    </div>
-                    <div className="text-sm text-stone-600">
-                        <div className="font-semibold">Địa chỉ giao hàng</div>
-                        <div className="text-stone-800">{address || 'Chưa có địa chỉ'}</div>
-                    </div>
-                    <div className="text-sm text-stone-600">
-                        <div className="font-semibold">Phương thức thanh toán</div>
-                        <div className="text-stone-800">{paymentMethod}</div>
-                    </div>
-                    {paymentMethod === 'VNPAY' && (
-                        <div className="mt-3 rounded-lg border border-amber-100 bg-amber-50 p-3 text-amber-800 text-sm">
-                            <div className="font-semibold">Tài khoản nhận hoàn tiền</div>
-                            <div className="mt-1">{bankAccountName || 'Chưa có tên chủ tài khoản'}</div>
-                            <div className="mt-1">Số tài khoản: {bankAccountNumber || 'Chưa có'}</div>
-                            <div className="mt-1">Ngân hàng: {bankName || 'Chưa có'}</div>
-                            <div className="mt-2 text-xs text-amber-700">Nếu thông tin trống, hãy nhập tài khoản nhận hoàn tiền ở phần VNPay trên trang thanh toán trước khi xác nhận.</div>
-                        </div>
-                    )}
-                    {!address && (
-                        <div className="mt-2 text-sm text-red-600">Vui lòng nhập địa chỉ giao hàng trước khi xác nhận đơn.</div>
-                    )}
-                </div>
+
                 <div className="mt-6 flex justify-end gap-3">
-                    <button onClick={onClose} className="rounded-full border border-stone-200 px-4 py-2">Huỷ</button>
-                    <button onClick={onConfirm} disabled={loading || !address} className="rounded-full bg-amber-800 px-4 py-2 text-white">{loading ? 'Đang xử lý...' : 'Xác nhận'}</button>
+                    <button onClick={onClose} className="rounded-full border border-stone-200 px-5 py-2.5 text-sm font-medium text-stone-700 hover:bg-stone-50">Hủy</button>
+                    <button onClick={onConfirm} disabled={loading} className="rounded-full bg-amber-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-900 disabled:cursor-not-allowed disabled:opacity-60">{loading ? "Đang xử lý..." : "Xác nhận đặt hàng"}</button>
+                </div>
+            </div>
+        </div>
+    )
+}
+
+function PaymentModal({ open, onClose, onPay, paymentPreview }) {
+    if (!open || !paymentPreview) return null
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+            <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+            <div className="relative z-10 w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl">
+                <div className="flex items-start justify-between gap-4 border-b border-stone-100 pb-4">
+                    <div>
+                        <h3 className="text-xl font-bold text-stone-900">Thanh toán trực tuyến</h3>
+                        <p className="mt-1 text-sm text-stone-500">Hoàn tất thanh toán để đơn hàng được cập nhật sang trạng thái PAID.</p>
+                    </div>
+                    <button onClick={onClose} className="rounded-full border border-stone-200 px-3 py-1 text-sm text-stone-600 hover:bg-stone-50">Đóng</button>
+                </div>
+
+                <div className="mt-5 space-y-4">
+                    <div className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-700">
+                        <div className="flex justify-between gap-3"><span className="text-stone-500">Mã đơn</span><span className="font-semibold">{paymentPreview.orderId}</span></div>
+                        <div className="mt-2 flex justify-between gap-3"><span className="text-stone-500">Phương thức</span><span className="font-semibold">{getPaymentMethodLabel(paymentPreview.paymentMethod)}</span></div>
+                        {paymentPreview.paymentCode && <div className="mt-2 flex justify-between gap-3"><span className="text-stone-500">Mã thanh toán</span><span className="font-semibold">{paymentPreview.paymentCode}</span></div>}
+                    </div>
+
+                    {paymentPreview.qrCode && (
+                        <div className="flex flex-col items-center gap-3 rounded-2xl border border-stone-100 bg-white p-4">
+                            <img src={paymentPreview.qrCode} alt="QR thanh toán" className="h-64 w-64 rounded-2xl object-contain" />
+                            <div className="text-center text-sm text-stone-500">Quét QR để thanh toán ngay trong ứng dụng ngân hàng / ví điện tử.</div>
+                        </div>
+                    )}
+
+                    <div className="flex justify-center pt-2">
+                        <button onClick={onClose} className="rounded-full border border-stone-200 px-5 py-2.5 text-sm font-medium text-stone-700 hover:bg-stone-50">
+                            Đóng cửa sổ
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
