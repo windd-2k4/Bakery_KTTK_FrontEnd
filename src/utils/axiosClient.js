@@ -105,7 +105,11 @@ axiosClient.interceptors.response.use(
           console.warn("Failed to clear local storage on 401", e);
         }
 
-        if (window.location.pathname !== "/login") {
+        if (window.location.pathname.startsWith("/admin")) {
+          if (window.location.pathname !== "/admin") {
+            window.location.href = "/admin";
+          }
+        } else if (window.location.pathname !== "/login") {
           window.location.href = "/login";
         }
 
