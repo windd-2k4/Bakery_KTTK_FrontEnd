@@ -6,7 +6,7 @@ const cartApi = {
     sync: (cart, replace = false) => {
         try {
             const items = (cart || []).map((it) => ({ pastryId: it.id, qty: it.qty }))
-            return axiosClient.post("/cart/sync", { items, replace })
+            return axiosClient.post("/api/cart/sync", { items, replace })
         } catch (e) {
             return Promise.reject(e)
         }

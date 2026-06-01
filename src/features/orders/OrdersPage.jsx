@@ -22,32 +22,39 @@ function isVnPay(order) {
     return method === 'VNPAY'
 }
 
+function getOrderId(order) {
+    return order?.id || order?.orderId || order?.order_id || order?.maDonHang || order?.order?.id || null
+}
+
+// 🚀 Đồng bộ toàn bộ trạng thái mở rộng từ schema PostgreSQL
 function statusLabel(status) {
     if (!status) return ''
-    switch (status) {
-        case 'PENDING': return 'Đang chờ xử lý'
+    switch (status.toUpperCase()) {
+        case 'PENDING': return 'Chờ thanh toán'
         case 'PAID': return 'Đã thanh toán'
-        case 'CONFIRMED': return 'Đã xác nhận'
-        case 'COMPLETED': return 'Hoàn thành'
-        case 'REFUND_PENDING': return 'Đang đợi hoàn tiền'
-        case 'CANCELLED': return 'Đã hủy'
-        case 'HOAN_THANH': return 'Hoàn thành'
-        case 'DA_HUY': return 'Đã hủy'
+        case 'CONFIRMED': return 'Đã xác nhận đơn'
+        case 'BAKING': return 'Đang nướng bánh'
+        case 'READY': return 'Sẵn sàng giao bánh'
+        case 'COMPLETED': case 'HOAN_THANH': return 'Đã hoàn thành'
+        case 'REFUND_PENDING': return 'Chờ hoàn tiền'
+        case 'CANCELLED': case 'DA_HUY': return 'Đã hủy đơn'
         default: return status
     }
 }
 
+// 🚀 Tối ưu màu sắc Badge trực quan bắt mắt
 function statusClass(status) {
-    switch (status) {
-        case 'PENDING': return 'bg-yellow-100 text-yellow-800'
-        case 'PAID': return 'bg-indigo-100 text-indigo-800'
-        case 'CONFIRMED': return 'bg-blue-100 text-blue-800'
-        case 'COMPLETED': return 'bg-green-100 text-green-800'
-        case 'REFUND_PENDING': return 'bg-orange-100 text-orange-800'
-        case 'CANCELLED': return 'bg-red-100 text-red-800'
-        case 'HOAN_THANH': return 'bg-green-100 text-green-800'
-        case 'DA_HUY': return 'bg-red-100 text-red-800'
-        default: return 'bg-gray-100 text-gray-800'
+    if (!status) return 'bg-stone-100 text-stone-800'
+    switch (status.toUpperCase()) {
+        case 'PENDING': return 'bg-amber-50 text-amber-700 border border-amber-200'
+        case 'PAID': return 'bg-teal-50 text-teal-700 border border-teal-200'
+        case 'CONFIRMED': return 'bg-sky-50 text-sky-700 border border-sky-200'
+        case 'BAKING': return 'bg-orange-50 text-orange-700 border border-orange-200'
+        case 'READY': return 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+        case 'COMPLETED': case 'HOAN_THANH': return 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+        case 'REFUND_PENDING': return 'bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200'
+        case 'CANCELLED': case 'DA_HUY': return 'bg-rose-50 text-rose-700 border border-rose-200'
+        default: return 'bg-stone-100 text-stone-800'
     }
 }
 
@@ -64,7 +71,6 @@ function sortOrdersArray(arr) {
                 const t = new Date(dateVal).getTime()
                 if (!isNaN(t)) return t
             }
-            // fallback: if id is numeric, use that (useful for some local orders)
             const id = o?.id
             if (typeof id === 'number') return id
             if (typeof id === 'string' && /^\d+$/.test(id)) return parseInt(id, 10)
@@ -95,37 +101,37 @@ export default function OrdersPage() {
     ]
 
     useEffect(() => {
-        // Nếu URL có fromPayment=1 (VNPay redirect sau khi thanh toán thành công)
-        // thì dọn giỏ hàng local và xóa query param khỏi URL.
         try {
             const params = new URLSearchParams(location.search)
             if (params.get("fromPayment") === "1") {
                 localStorage.removeItem("cart")
                 window.dispatchEvent(new CustomEvent("cart_update"))
-                // Xóa query khỏi thanh địa chỉ để F5 không dọn giỏ nữa
                 navigate("/orders", { replace: true })
             }
         } catch (e) {
             console.warn("Handle fromPayment flag failed", e)
         }
 
+        // Dọn dẹp local_orders rác từ các phiên bản trước
+        try {
+            localStorage.removeItem('local_orders')
+        } catch (e) {
+            console.warn("Failed to clean up local_orders", e)
+        }
+
         let mounted = true
         orderApi.list().then(res => {
             if (!mounted) return
             try {
-                // merge server orders with any locally saved orders
-                // handle different response shapes: array or { data: [...] }
                 let serverOrders = []
                 if (Array.isArray(res.data)) {
                     serverOrders = res.data
                 } else if (Array.isArray(res.data?.data)) {
                     serverOrders = res.data.data
                 } else if (res.data && typeof res.data === 'object') {
-                    // sometimes backend may wrap result differently; try to find array value
                     const possible = Object.values(res.data).find(v => Array.isArray(v))
                     if (Array.isArray(possible)) serverOrders = possible
                     else {
-                        // unexpected shape — log for debugging and fallback to empty
                         console.warn('Unexpected orders response shape', res.data)
                         serverOrders = []
                     }
@@ -133,9 +139,7 @@ export default function OrdersPage() {
 
                 const localJson = localStorage.getItem('local_orders') || '[]'
                 const localOrders = JSON.parse(localJson) || []
-                // mark local orders
                 const markedLocal = localOrders.map(o => ({ ...o, local: true }))
-                // Sort combined list so newest orders appear first
                 setOrders(sortOrdersArray([...markedLocal, ...serverOrders]))
             } catch (parseErr) {
                 console.error('Failed to parse orders response', parseErr, res)
@@ -143,7 +147,6 @@ export default function OrdersPage() {
             }
         }).catch(e => {
             console.warn('orders fetch failed', e)
-            // keep error info in state by setting to special value false
             setOrders(false)
         })
         return () => { mounted = false }
@@ -202,7 +205,7 @@ export default function OrdersPage() {
             setSelectedOrderId(null)
             setCancelReason("")
             setCustomReason("")
-            fetchOrders() // Reload orders
+            fetchOrders()
         } catch (error) {
             console.error("Cancel order failed:", error)
             const errorMsg = error.response?.data?.message || error.message || "Không thể hủy đơn hàng"
@@ -222,81 +225,13 @@ export default function OrdersPage() {
             </main>
         )
     }
-    // if fetch failed (orders === false), then try to read local_orders
+
     if (orders === false) {
-        const localJson = localStorage.getItem('local_orders') || '[]'
-        const localOrders = JSON.parse(localJson) || []
-        const sortedLocalOrders = sortOrdersArray(localOrders)
-        if (!sortedLocalOrders || sortedLocalOrders.length === 0) {
-            return (
-                <main className="min-h-screen bg-[#FFFBF0] py-20">
-                    <div className="mx-auto max-w-4xl px-6 text-center">
-                        <h2 className="mb-4 text-3xl font-extrabold text-amber-800">Đơn hàng của bạn</h2>
-                        <p className="mb-6 text-stone-600">Không thể kết nối server. Bạn chưa có đơn hàng cục bộ.</p>
-                        <button onClick={() => navigate('/')} className="inline-flex items-center gap-2 rounded-full bg-amber-800 px-6 py-3 text-white shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 transition">Tiếp tục mua sắm</button>
-                    </div>
-                </main>
-            )
-        }
-        // show local orders (sắp xếp: mới nhất trước)
         return (
-            <main className="min-h-screen bg-gradient-to-b from-[#FFF7ED] to-[#FFFBF0] py-12">
-                <div className="mx-auto max-w-6xl px-6">
-                    <h2 className="mb-6 text-3xl font-extrabold text-amber-800">Đơn hàng </h2>
-
-                    <div className="grid grid-cols-1 gap-4">
-                        {sortedLocalOrders.map((o) => (
-                            <div key={o.id} className="rounded-xl bg-white p-5 shadow-md transition transform hover:scale-[1.01]">
-                                <div className="flex items-start justify-between">
-                                    <div>
-                                        <div className="text-sm text-stone-600">Mã đơn: <span className="font-semibold text-stone-800">{o.id}</span></div>
-                                        <div className="mt-1 text-sm text-stone-500">Ngày: {new Date(o.createdAt).toLocaleString()}</div>
-                                    </div>
-                                    <div className="text-right space-y-1">
-                                        <div className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold bg-gray-100 text-gray-800`}>
-                                            Cục bộ
-                                        </div>
-                                        <div className="text-right">
-                                            <div className="text-sm text-stone-600">Tổng</div>
-                                            <div className="mt-1 text-xl font-bold text-amber-800">{formatPrice(o.total || 0)}</div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="mt-4 grid grid-cols-1 gap-2">
-                                    {(o.items || []).map((it, i) => (
-                                        <div key={i} className="flex items-center gap-3">
-                                            <img src={it.image || ''} alt={it.name} className="h-12 w-12 rounded-md object-cover" />
-                                            <div className="flex-1">
-                                                <div className="text-sm font-medium text-stone-800">{it.name}</div>
-                                                <div className="text-xs text-stone-500">Số lượng: {it.qty}</div>
-                                            </div>
-                                            <div className="text-sm font-semibold text-amber-700">{formatPrice((it.price || 0) * (it.qty || 1))}</div>
-                                        </div>
-                                    ))}
-                                </div>
-
-                                {o.lyDoHuy && (
-                                    <div className="mt-3 rounded-lg bg-red-50 border border-red-200 p-3">
-                                        <p className="text-xs font-semibold text-red-800 mb-1">Lý do hủy:</p>
-                                        <p className="text-sm text-red-700">{o.lyDoHuy}</p>
-                                    </div>
-                                )}
-
-                                <div className="mt-4 flex items-center justify-end gap-2">
-                                    <button onClick={() => navigate(`/orders/${o.id}`)} className="rounded-full bg-amber-800 px-4 py-2 text-white shadow hover:shadow-lg transition">Xem chi tiết</button>
-                                    {(!o.local && (o.trangThai === 'PENDING' || (o.trangThai === 'PAID' && isVnPay(o)))) && (
-                                        <button
-                                            onClick={() => handleCancelClick(o.id)}
-                                            className="rounded-full bg-red-600 px-4 py-2 text-white shadow hover:shadow-lg transition hover:bg-red-700"
-                                        >
-                                            {o.trangThai === 'PAID' ? 'Hủy & đợi hoàn tiền' : 'Hủy đơn'}
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+            <main className="min-h-screen bg-[#FFFBF0] py-20">
+                <div className="mx-auto max-w-4xl px-6 text-center">
+                    <h2 className="text-2xl font-bold text-stone-800">Không có đơn hàng nào</h2>
+                    <p className="mt-2 text-stone-500 text-sm">Hệ thống hiện chưa ghi nhận đơn hàng nào của bạn.</p>
                 </div>
             </main>
         )
@@ -332,25 +267,27 @@ export default function OrdersPage() {
                     {displayOrders.length === 0 && (
                         <div className="rounded-xl bg-white p-8 text-center text-stone-600 shadow-md">
                             {orders.length === 0
-                                ? "Bạn chưa có đơn hàng nào."
+                                ? "Không có đơn hàng nào"
                                 : "Không tìm thấy đơn hàng chứa sản phẩm phù hợp với từ khóa."}
                         </div>
                     )}
 
-                    {displayOrders.map((o) => (
-                        <div key={o.id} className="rounded-xl bg-white p-5 shadow-md transition transform hover:scale-[1.01]">
+                    {displayOrders.map((o) => {
+                        const orderId = getOrderId(o)
+                        return (
+                        <div key={orderId || o.id || JSON.stringify(o)} className="rounded-xl bg-white p-5 shadow-md transition transform hover:scale-[1.01]">
                             <div className="flex items-start justify-between">
                                 <div>
-                                    <div className="text-sm text-stone-600">Mã đơn: <span className="font-semibold text-stone-800">{o.id}</span></div>
+                                    <div className="text-sm text-stone-600">Mã đơn: <span className="font-semibold text-stone-800">{orderId || o.id || "(không có)"}</span></div>
                                     <div className="mt-1 text-sm text-stone-500">Ngày: {new Date(o.ngayDatHang || o.createdAt || o.createdDate || Date.now()).toLocaleString()}</div>
                                 </div>
                                 <div className="text-right space-y-1">
-                                    <div className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ${statusClass(o.trangThai)}`}>
-                                        {statusLabel(o.trangThai)}
+                                    <div className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ${statusClass(o.trangThai || o.status)}`}>
+                                        {statusLabel(o.trangThai || o.status)}
                                     </div>
                                     <div className="text-right">
                                         <div className="text-sm text-stone-600">Tổng</div>
-                                        <div className="mt-1 text-xl font-bold text-amber-800">{formatPrice(o.tongTien || o.total || o.amount || 0)}</div>
+                                        <div className="mt-1 text-xl font-bold text-amber-800">{formatPrice(o.tongTien || o.total || o.amount || o.totalAmount || 0)}</div>
                                     </div>
                                 </div>
                             </div>
@@ -358,12 +295,12 @@ export default function OrdersPage() {
                             <div className="mt-4 grid grid-cols-1 gap-2">
                                 {(o.items || []).slice(0, 4).map((it, i) => (
                                     <div key={i} className="flex items-center gap-3">
-                                        <img src={getItemImage(it)} alt={it.name || it.pastryName} className="h-12 w-12 rounded-md object-cover" />
+                                        <img src={getItemImage(it)} alt={it.name || it.pastryName || it.productName} className="h-12 w-12 rounded-md object-cover" />
                                         <div className="flex-1">
-                                            <div className="text-sm font-medium text-stone-800">{it.name || it.pastryName}</div>
-                                            <div className="text-xs text-stone-500">Số lượng: {it.qty}</div>
+                                            <div className="text-sm font-medium text-stone-800">{it.name || it.pastryName || it.productName}</div>
+                                            <div className="text-xs text-stone-500">Số lượng: {it.qty || it.quantity || 1}</div>
                                         </div>
-                                        <div className="text-sm font-semibold text-amber-700">{formatPrice((it.price || it.unitPrice || 0) * (it.qty || 1))}</div>
+                                        <div className="text-sm font-semibold text-amber-700">{formatPrice((it.price || it.unitPrice || it.productPrice || 0) * (it.qty || it.quantity || 1))}</div>
                                     </div>
                                 ))}
                             </div>
@@ -376,18 +313,19 @@ export default function OrdersPage() {
                             )}
 
                             <div className="mt-4 flex items-center justify-end gap-2">
-                                <button onClick={() => navigate(`/orders/${o.id}`)} className="rounded-full bg-amber-800 px-4 py-2 text-white shadow hover:shadow-lg transition">Xem chi tiết</button>
-                                {(!o.local && (o.trangThai === 'PENDING' || (o.trangThai === 'PAID' && isVnPay(o)))) && (
+                                <button onClick={() => navigate(`/orders/${orderId || o.id}`)} className="rounded-full bg-amber-800 px-4 py-2 text-white shadow hover:shadow-lg transition">Xem chi tiết</button>
+                                {((o.trangThai || o.status) === 'PENDING' || ((o.trangThai || o.status) === 'PAID' && isVnPay(o))) && (
                                     <button
-                                        onClick={() => handleCancelClick(o.id)}
+                                        onClick={() => handleCancelClick(orderId || o.id)}
                                         className="rounded-full bg-red-600 px-4 py-2 text-white shadow hover:shadow-lg transition hover:bg-red-700"
                                     >
-                                        {o.trangThai === 'PAID' ? 'Hủy & đợi hoàn tiền' : 'Hủy đơn'}
+                                        {(o.trangThai || o.status) === 'PAID' ? 'Hủy & đợi hoàn tiền' : 'Hủy đơn'}
                                     </button>
                                 )}
                             </div>
                         </div>
-                    ))}
+                        )
+                    })}
                 </div>
             </div>
 
