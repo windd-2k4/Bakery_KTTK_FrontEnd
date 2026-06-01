@@ -1,15 +1,24 @@
 // src/features/home/api/pastryApi.js
-import axiosClient from "../../../utils/axiosClient";
+import axios from "axios";
+
+const PRODUCT_API_BASE_URL = import.meta.env.VITE_PRODUCT_API_BASE_URL || "http://localhost:3002";
+
+const productClient = axios.create({
+    baseURL: PRODUCT_API_BASE_URL,
+    headers: {
+        "Content-Type": "application/json",
+    },
+});
 
 const pastryApi = {
-    findAllTask: () => axiosClient.get("/pastry-management/api/v1/pastries"),
+    findAllTask: () => productClient.get("/pastry-management/api/v1/pastries"),
     findByCategory: (categoryId) =>
-        axiosClient.get("/pastry-management/api/v1/pastries", {
+        productClient.get("/pastry-management/api/v1/pastries", {
             params: { category: categoryId }
         }),
-    getById: (id) => axiosClient.get(`/pastry-management/api/v1/pastries/${id}`),
+    getById: (id) => productClient.get(`/pastry-management/api/v1/pastries/${id}`),
     search: (keyword) =>
-        axiosClient.get("/pastry-management/api/v1/pastries/search", {
+        productClient.get("/pastry-management/api/v1/pastries/search", {
             params: { keyword },
         }),
 };
