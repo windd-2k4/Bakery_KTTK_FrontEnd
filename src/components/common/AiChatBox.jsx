@@ -98,8 +98,8 @@ export default function AiChatBox() {
     setIsLoading(true);
 
     try {
-      // 2. Gọi API Backend (Cổng 8082)
-      const response = await fetch("http://localhost:8082/api/chat", {
+      // 2. Gọi API Backend (Qua API Gateway)
+      const response = await fetch("http://localhost:3000/api/chat", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

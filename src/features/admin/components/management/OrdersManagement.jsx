@@ -31,6 +31,10 @@ function statusLabel(status) {
       return "Đã thanh toán";
     case "CONFIRMED":
       return "Đã xác nhận";
+    case "BAKING":
+      return "Đang chuẩn bị/Nướng";
+    case "READY":
+      return "Sẵn sàng giao";
     case "COMPLETED":
       return "Hoàn thành";
     case "REFUND_PENDING":
@@ -50,6 +54,10 @@ function statusClass(status) {
       return "bg-indigo-100 text-indigo-700";
     case "CONFIRMED":
       return "bg-blue-100 text-blue-700";
+    case "BAKING":
+      return "bg-purple-100 text-purple-700";
+    case "READY":
+      return "bg-teal-100 text-teal-700";
     case "COMPLETED":
       return "bg-green-100 text-green-700";
     case "REFUND_PENDING":
@@ -65,6 +73,8 @@ const STATUS_OPTIONS = [
   { value: "PENDING", label: "Chờ xác nhận" },
   { value: "PAID", label: "Đã thanh toán" },
   { value: "CONFIRMED", label: "Đã xác nhận" },
+  { value: "BAKING", label: "Đang chuẩn bị/Nướng" },
+  { value: "READY", label: "Sẵn sàng giao" },
   { value: "COMPLETED", label: "Hoàn thành" },
   { value: "REFUND_PENDING", label: "Đang đợi hoàn tiền" },
   { value: "CANCELLED", label: "Đã hủy" },
@@ -77,6 +87,7 @@ export default function OrdersManagement() {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [confirmOrderId, setConfirmOrderId] = useState(null);
+  const [targetStatus, setTargetStatus] = useState(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [refundOrder, setRefundOrder] = useState(null);
   const [showRefundModal, setShowRefundModal] = useState(false);
@@ -139,23 +150,25 @@ export default function OrdersManagement() {
     }
   };
 
-  // Confirm order (PAID -> CONFIRMED)
-  const handleConfirmOrder = (orderId) => {
+  // Update status (Generic)
+  const handleUpdateStatus = (orderId, newStatus) => {
     setConfirmOrderId(orderId);
+    setTargetStatus(newStatus);
     setShowConfirmModal(true);
   };
 
   const confirmOrderStatus = async () => {
-    if (!confirmOrderId) return;
+    if (!confirmOrderId || !targetStatus) return;
     try {
-      await adminApi.updateOrderStatus(confirmOrderId, "CONFIRMED");
-      alert("Đã xác nhận đơn hàng!");
+      await adminApi.updateOrderStatus(confirmOrderId, targetStatus);
+      alert("Đã cập nhật trạng thái đơn hàng!");
       setShowConfirmModal(false);
       setConfirmOrderId(null);
+      setTargetStatus(null);
       fetchOrders();
     } catch (err) {
-      console.error("Confirm order failed:", err);
-      alert("Không thể xác nhận đơn hàng!");
+      console.error("Update order status failed:", err);
+      alert("Không thể cập nhật trạng thái đơn hàng!");
     }
   };
 
@@ -275,10 +288,34 @@ export default function OrdersManagement() {
                     </button>
                     {(order.trangThai === "PAID" || order.trangThai === "PENDING") && (
                       <button
-                        onClick={() => handleConfirmOrder(order.id)}
+                        onClick={() => handleUpdateStatus(order.id, "CONFIRMED")}
                         className="text-blue-600 hover:text-blue-700 font-medium"
                       >
                         Xác nhận
+                      </button>
+                    )}
+                    {order.trangThai === "CONFIRMED" && (
+                      <button
+                        onClick={() => handleUpdateStatus(order.id, "BAKING")}
+                        className="text-purple-600 hover:text-purple-700 font-medium"
+                      >
+                        Nướng bánh
+                      </button>
+                    )}
+                    {order.trangThai === "BAKING" && (
+                      <button
+                        onClick={() => handleUpdateStatus(order.id, "READY")}
+                        className="text-teal-600 hover:text-teal-700 font-medium"
+                      >
+                        Sẵn sàng giao
+                      </button>
+                    )}
+                    {order.trangThai === "READY" && (
+                      <button
+                        onClick={() => handleUpdateStatus(order.id, "COMPLETED")}
+                        className="text-green-600 hover:text-green-700 font-medium"
+                      >
+                        Hoàn thành
                       </button>
                     )}
                     {order.trangThai === "REFUND_PENDING" && (
@@ -402,21 +439,22 @@ export default function OrdersManagement() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white shadow-xl">
             <div className="border-b border-slate-200 px-6 py-4">
-              <h3 className="text-xl font-bold text-slate-800">Xác nhận đơn hàng</h3>
-              <p className="text-sm text-slate-600 mt-1">Xác nhận đơn đã thanh toán để chuẩn bị giao hàng.</p>
+              <h3 className="text-xl font-bold text-slate-800">Cập nhật đơn hàng</h3>
+              <p className="text-sm text-slate-600 mt-1">Chuyển trạng thái đơn hàng sang: <span className="font-semibold text-amber-600">{statusLabel(targetStatus)}</span></p>
             </div>
             <div className="p-6 space-y-4">
-              <p className="text-sm text-slate-700">Bạn có chắc muốn xác nhận đơn hàng <span className="font-semibold">{confirmOrderId}</span>?</p>
+              <p className="text-sm text-slate-700">Bạn có chắc muốn cập nhật trạng thái đơn hàng <span className="font-semibold">{confirmOrderId}</span>?</p>
             </div>
             <div className="flex gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4">
               <button
                 onClick={() => {
                   setShowConfirmModal(false);
+                  setTargetStatus(null);
                   setConfirmOrderId(null);
                 }}
                 className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2 text-slate-700 hover:bg-slate-50"
               >
-                Đóng
+                Hủy
               </button>
               <button
                 onClick={confirmOrderStatus}

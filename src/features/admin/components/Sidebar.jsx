@@ -22,7 +22,7 @@ const MENU_ITEMS = [
     children: [
       { id: "pastries", label: "Quản lý bánh", icon: CakeIcon, adminOnly: true },
       { id: "categories", label: "Quản lý danh mục", icon: CategoryIcon, adminOnly: true },
-      { id: "users", label: "Quản lý tài khoản", icon: UsersIcon, adminOnly: true },
+      { id: "users", label: "Quản lý user", icon: UsersIcon, adminOnly: true },
       { id: "employees", label: "Quản lý nhân viên", icon: UsersIcon, adminOnly: true },
       { id: "customers", label: "Quản lý khách hàng", icon: UsersIcon, adminOnly: true },
       { id: "orders", label: "Quản lý đơn hàng", icon: OrderIcon, adminOnly: false },

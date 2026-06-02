@@ -36,15 +36,29 @@ const normalizeUserRecord = (user = {}) => {
   };
 };
 
-const normalizeUsersResponse = (response) => ({
-  ...response,
-  data: {
-    ...response.data,
-    data: Array.isArray(response.data?.data)
-      ? response.data.data.map(normalizeUserRecord)
-      : response.data?.data,
-  },
-});
+const normalizeOrder = (order) => {
+  if (!order) return order;
+  return {
+    ...order,
+    trangThai: order.status || order.trangThai,
+    tongTien: order.totalAmount || order.tongTien,
+    ngayDatHang: order.createdAt || order.ngayDatHang,
+    customerName: order.shippingAddress?.recipientName || order.customerName || order.userEmail || "Khách hàng ẩn danh",
+    customerAddress: order.shippingAddress?.address || order.customerAddress,
+    customerPhone: order.shippingAddress?.recipientPhone || order.customerPhone,
+  };
+};
+
+const normalizeUsersResponse = (response) => {
+  const usersArray = Array.isArray(response.data) ? response.data : response.data?.data;
+  return {
+    ...response,
+    data: {
+      ...response.data,
+      data: Array.isArray(usersArray) ? usersArray.map(normalizeUserRecord) : [],
+    },
+  };
+};
 
 const adminApi = {
   // OTP / auth cho admin
@@ -52,20 +66,20 @@ const adminApi = {
   verifyOtp: (otp) => axiosClient.post("/gmail-management/api/v1/gmail/verify-otp", otp),
 
   // users
-  getAllUsers: async () => normalizeUsersResponse(await axiosClient.get("/api/users")),
-  deleteUser: (userId) => axiosClient.delete(`/api/users/${userId}`),
+  getAllUsers: async () => normalizeUsersResponse(await axiosClient.get("/auth/admin/users")),
+  deleteUser: (userId) => axiosClient.delete(`/auth/admin/users/${userId}`),
 
   // employees
-  getAllEmployees: () => axiosClient.get("/employee-management/api/v1/employees"),
-  createEmployee: (data) => axiosClient.post("/admin/api/v1/employees", data),
+  getAllEmployees: async () => normalizeUsersResponse(await axiosClient.get("/auth/admin/employees")),
+  createEmployee: (data) => axiosClient.post("/auth/admin/employees", data),
   updateEmployee: (employeeId, newInfor) =>
-    axiosClient.put(`/admin/api/v1/employees/${employeeId}`, newInfor),
+    axiosClient.put(`/auth/admin/employees/${employeeId}`, newInfor),
 
   // customers
-  getAllCustomers: () => axiosClient.get("/customer-management/api/v1/customers"),
-  createCustomer: (data) => axiosClient.post("/admin/api/v1/customers", data),
+  getAllCustomers: async () => normalizeUsersResponse(await axiosClient.get("/auth/admin/customers")),
+  createCustomer: (data) => axiosClient.post("/auth/admin/customers", data),
   updateCustomer: (customerId, newInfor) =>
-    axiosClient.put(`/admin/api/v1/customers/${customerId}`, newInfor),
+    axiosClient.put(`/auth/admin/customers/${customerId}`, newInfor),
 
   // ===================================================
   // =============== ADMIN PASTRIES =====================
@@ -88,10 +102,27 @@ const adminApi = {
   createCategory: (data) => axiosClient.post("/admin/api/v1/categories", data),
 
   // orders
-  getAllOrders: () => axiosClient.get("/admin/api/v1/orders"),
-  getOrderById: (orderId) => axiosClient.get(`/admin/api/v1/orders/${orderId}`),
-  updateOrderStatus: (orderId, status, refundProofImageUrl) =>
-    axiosClient.put(`/admin/api/v1/orders/${orderId}/status`, { trangThai: status, refundProofImageUrl }),
+  getAllOrders: async () => {
+    const res = await axiosClient.get("/api/orders");
+    if (res.data?.data) {
+      res.data.data = res.data.data.map(normalizeOrder);
+    }
+    return res;
+  },
+  getOrderById: async (orderId) => {
+    const res = await axiosClient.get(`/api/orders/${orderId}`);
+    if (res.data?.data) {
+      res.data.data = normalizeOrder(res.data.data);
+    }
+    return res;
+  },
+  updateOrderStatus: async (orderId, status, refundProofImageUrl) => {
+    const res = await axiosClient.patch(`/api/orders/${orderId}/status`, { status, refundProofImageUrl });
+    if (res.data?.data) {
+      res.data.data = normalizeOrder(res.data.data);
+    }
+    return res;
+  },
   updateCategory: (id, data) => axiosClient.put(`/admin/api/v1/categories/${id}`, data),
 
   deleteCategory: (id) => axiosClient.delete(`/admin/api/v1/categories/${id}`),
